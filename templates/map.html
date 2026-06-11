@@ -1,0 +1,262 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Fuel Route Optimizer</title>
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"/>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; background: #0f172a; color: #e2e8f0; }
+    #app { display: flex; height: 100vh; }
+    #sidebar {
+      width: 380px; min-width: 320px; background: #1e293b;
+      display: flex; flex-direction: column; overflow: hidden;
+      border-right: 1px solid #334155;
+    }
+    #header { padding: 20px; background: #0f172a; border-bottom: 1px solid #334155; }
+    #header h1 { font-size: 1.1rem; font-weight: 700; color: #f1f5f9; margin-bottom: 2px; }
+    #header p { font-size: 0.75rem; color: #64748b; }
+    #form-area { padding: 16px; border-bottom: 1px solid #334155; }
+    .field { margin-bottom: 12px; }
+    .field label { display: block; font-size: 0.72rem; font-weight: 600;
+      text-transform: uppercase; letter-spacing: 0.05em; color: #94a3b8; margin-bottom: 6px; }
+    .field input {
+      width: 100%; padding: 10px 12px; background: #0f172a;
+      border: 1px solid #334155; border-radius: 8px; color: #f1f5f9;
+      font-size: 0.9rem; outline: none; transition: border-color 0.15s;
+    }
+    .field input:focus { border-color: #3b82f6; }
+    #calc-btn {
+      width: 100%; padding: 11px; background: #2563eb; color: white;
+      border: none; border-radius: 8px; font-size: 0.9rem; font-weight: 600;
+      cursor: pointer; transition: background 0.15s;
+    }
+    #calc-btn:hover { background: #1d4ed8; }
+    #calc-btn:disabled { background: #334155; cursor: not-allowed; }
+    #results { flex: 1; overflow-y: auto; padding: 16px; }
+    #summary {
+      background: #0f172a; border-radius: 10px; padding: 14px;
+      margin-bottom: 14px; border: 1px solid #334155;
+    }
+    .summary-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 10px; }
+    .stat { background: #1e293b; border-radius: 8px; padding: 10px 12px; }
+    .stat-val { font-size: 1.15rem; font-weight: 700; color: #f1f5f9; }
+    .stat-label { font-size: 0.7rem; color: #64748b; text-transform: uppercase; letter-spacing: 0.04em; }
+    .cost-highlight { color: #34d399; }
+    #stops-list { display: flex; flex-direction: column; gap: 8px; }
+    .stop-card {
+      background: #0f172a; border-radius: 8px; padding: 12px;
+      border: 1px solid #334155; cursor: pointer; transition: border-color 0.15s;
+    }
+    .stop-card:hover { border-color: #f59e0b; }
+    .stop-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px; }
+    .stop-num { background: #f59e0b; color: #000; width: 22px; height: 22px;
+      border-radius: 50%; display: flex; align-items: center; justify-content: center;
+      font-size: 0.72rem; font-weight: 700; flex-shrink: 0; }
+    .stop-name { font-size: 0.85rem; font-weight: 600; color: #f1f5f9; margin-left: 8px; flex: 1; }
+    .stop-price { font-size: 0.85rem; color: #34d399; font-weight: 700; }
+    .stop-details { font-size: 0.75rem; color: #64748b; display: flex; gap: 10px; flex-wrap: wrap; }
+    #status { padding: 10px 14px; font-size: 0.8rem; color: #94a3b8; }
+    #error { color: #f87171; background: #1c0a0a; border-radius: 8px; padding: 10px 12px;
+      font-size: 0.82rem; margin-bottom: 12px; display: none; }
+    #map { flex: 1; }
+    .leaflet-popup-content { font-size: 0.85rem; }
+    .popup-title { font-weight: 700; margin-bottom: 4px; }
+    .popup-detail { color: #555; }
+    #spinner { display: none; text-align: center; padding: 20px; color: #64748b; }
+    .spinner-ring {
+      display: inline-block; width: 28px; height: 28px;
+      border: 3px solid #334155; border-top-color: #3b82f6;
+      border-radius: 50%; animation: spin 0.8s linear infinite;
+    }
+    @keyframes spin { to { transform: rotate(360deg); } }
+  </style>
+</head>
+<body>
+<div id="app">
+  <div id="sidebar">
+    <div id="header">
+      <h1>⛽ Fuel Route Optimizer</h1>
+      <p>500-mile range · 10 MPG · Live fuel prices</p>
+    </div>
+    <div id="form-area">
+      <div class="field">
+        <label>Start Location</label>
+        <input id="start" type="text" placeholder="e.g. Chicago, IL" value="Chicago, IL"/>
+      </div>
+      <div class="field">
+        <label>Destination</label>
+        <input id="destination" type="text" placeholder="e.g. Denver, CO" value="Denver, CO"/>
+      </div>
+      <button id="calc-btn" onclick="calculate()">Calculate Route</button>
+    </div>
+    <div id="results">
+      <div id="error"></div>
+      <div id="spinner"><div class="spinner-ring"></div><p style="margin-top:8px">Calculating route...</p></div>
+      <div id="summary" style="display:none"></div>
+      <div id="stops-list"></div>
+    </div>
+  </div>
+  <div id="map"></div>
+</div>
+
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script>
+const map = L.map('map', { zoomControl: true }).setView([39.5, -98.35], 4);
+L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+  attribution: '© <a href="https://openstreetmap.org">OpenStreetMap</a>',
+  maxZoom: 18,
+}).addTo(map);
+
+let routeLayer = null;
+let stopMarkers = [];
+let startMarker = null, endMarker = null;
+
+function clearMap() {
+  if (routeLayer) { map.removeLayer(routeLayer); routeLayer = null; }
+  stopMarkers.forEach(m => map.removeLayer(m));
+  stopMarkers = [];
+  if (startMarker) { map.removeLayer(startMarker); startMarker = null; }
+  if (endMarker) { map.removeLayer(endMarker); endMarker = null; }
+}
+
+function makeIcon(color, label) {
+  return L.divIcon({
+    html: `<div style="background:${color};color:${color==='#f59e0b'?'#000':'#fff'};
+      width:28px;height:28px;border-radius:50%;display:flex;align-items:center;
+      justify-content:center;font-size:12px;font-weight:700;border:2px solid white;
+      box-shadow:0 2px 6px rgba(0,0,0,0.4)">${label}</div>`,
+    className: '',
+    iconSize: [28, 28],
+    iconAnchor: [14, 14],
+  });
+}
+
+async function calculate() {
+  const start = document.getElementById('start').value.trim();
+  const destination = document.getElementById('destination').value.trim();
+  if (!start || !destination) return;
+
+  document.getElementById('calc-btn').disabled = true;
+  document.getElementById('spinner').style.display = 'block';
+  document.getElementById('summary').style.display = 'none';
+  document.getElementById('stops-list').innerHTML = '';
+  document.getElementById('error').style.display = 'none';
+  clearMap();
+
+  try {
+    const resp = await fetch('/api/v1/route/', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ start, destination }),
+    });
+    const data = await resp.json();
+
+    if (!resp.ok) {
+      throw new Error(data.error || 'Request failed');
+    }
+
+    renderResults(data);
+  } catch (e) {
+    const el = document.getElementById('error');
+    el.textContent = '⚠ ' + e.message;
+    el.style.display = 'block';
+  } finally {
+    document.getElementById('spinner').style.display = 'none';
+    document.getElementById('calc-btn').disabled = false;
+  }
+}
+
+function renderResults(data) {
+  // Summary
+  const summary = document.getElementById('summary');
+  const cached = data._cached ? ' <span style="font-size:0.7rem;color:#64748b">(cached)</span>' : '';
+  summary.innerHTML = `
+    <div style="font-size:0.78rem;color:#94a3b8;margin-bottom:4px">ROUTE SUMMARY${cached}</div>
+    <div style="font-size:0.9rem;font-weight:600;color:#f1f5f9;margin-bottom:10px">
+      ${data.start} → ${data.destination}
+    </div>
+    <div class="summary-grid">
+      <div class="stat"><div class="stat-val">${data.distance_miles.toFixed(0)} mi</div><div class="stat-label">Distance</div></div>
+      <div class="stat"><div class="stat-val">${data.duration_hours.toFixed(1)} hr</div><div class="stat-label">Drive Time</div></div>
+      <div class="stat"><div class="stat-val cost-highlight">$${data.total_fuel_cost_usd.toFixed(2)}</div><div class="stat-label">Total Fuel Cost</div></div>
+      <div class="stat"><div class="stat-val">${data.fuel_stops.length}</div><div class="stat-label">Fuel Stops</div></div>
+    </div>
+  `;
+  summary.style.display = 'block';
+
+  // Draw route polyline
+  const geojson = data.route_geojson;
+  routeLayer = L.geoJSON(geojson, {
+    style: f => f.properties?.type === 'route'
+      ? { color: '#2563eb', weight: 4, opacity: 0.85 }
+      : { display: 'none' },
+    filter: f => f.geometry.type === 'LineString',
+  }).addTo(map);
+
+  // Start marker
+  const startFeature = geojson.features.find(f => f.properties?.type === 'start');
+  if (startFeature) {
+    const [lon, lat] = startFeature.geometry.coordinates;
+    startMarker = L.marker([lat, lon], { icon: makeIcon('#16a34a', 'S') })
+      .bindPopup(`<div class="popup-title">🟢 Start</div><div class="popup-detail">${data.start}</div>`)
+      .addTo(map);
+  }
+
+  // End marker
+  const endFeature = geojson.features.find(f => f.properties?.type === 'end');
+  if (endFeature) {
+    const [lon, lat] = endFeature.geometry.coordinates;
+    endMarker = L.marker([lat, lon], { icon: makeIcon('#dc2626', 'E') })
+      .bindPopup(`<div class="popup-title">🔴 Destination</div><div class="popup-detail">${data.destination}</div>`)
+      .addTo(map);
+  }
+
+  // Fuel stop markers & sidebar cards
+  const stopsList = document.getElementById('stops-list');
+  data.fuel_stops.forEach((stop, i) => {
+    const marker = L.marker([stop.lat, stop.lon], { icon: makeIcon('#f59e0b', i + 1) })
+      .bindPopup(`
+        <div class="popup-title">⛽ Stop ${i + 1}: ${stop.name}</div>
+        <div class="popup-detail">${stop.city}, ${stop.state}</div>
+        <div class="popup-detail">$${stop.price_per_gallon.toFixed(3)}/gal · ${stop.gallons.toFixed(1)} gal · $${stop.cost_usd.toFixed(2)}</div>
+        <div class="popup-detail">${stop.miles_from_start.toFixed(0)} miles from start</div>
+      `)
+      .addTo(map);
+    stopMarkers.push(marker);
+
+    const card = document.createElement('div');
+    card.className = 'stop-card';
+    card.innerHTML = `
+      <div class="stop-header">
+        <div class="stop-num">${i + 1}</div>
+        <div class="stop-name">${stop.name}</div>
+        <div class="stop-price">$${stop.price_per_gallon.toFixed(3)}</div>
+      </div>
+      <div class="stop-details">
+        <span>📍 ${stop.city}, ${stop.state}</span>
+        <span>⛽ ${stop.gallons.toFixed(1)} gal</span>
+        <span>💰 $${stop.cost_usd.toFixed(2)}</span>
+        <span>🛣 ${stop.miles_from_start.toFixed(0)} mi</span>
+      </div>
+    `;
+    card.onclick = () => { map.setView([stop.lat, stop.lon], 12); marker.openPopup(); };
+    stopsList.appendChild(card);
+  });
+
+  // Fit map to route
+  if (routeLayer) {
+    map.fitBounds(routeLayer.getBounds(), { padding: [30, 30] });
+  }
+}
+
+// Allow Enter key to trigger calculation
+['start', 'destination'].forEach(id => {
+  document.getElementById(id).addEventListener('keydown', e => {
+    if (e.key === 'Enter') calculate();
+  });
+});
+</script>
+</body>
+</html>
